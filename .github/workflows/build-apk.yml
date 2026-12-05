@@ -1,0 +1,584 @@
+name: Build JARVIS APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the JARVIS Android project
+        run: |
+          mkdir -p app/src/main/java/com/adeel/jarvis app/src/main/res/xml app/src/main/res/values app/src/main/res/mipmap-mdpi app/src/main/res/mipmap-hdpi app/src/main/res/mipmap-xhdpi app/src/main/res/mipmap-xxhdpi app/src/main/res/mipmap-xxxhdpi
+          cat > settings.gradle <<'JARVIS_EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "JARVIS"
+          include ':app'
+          JARVIS_EOF
+          cat > build.gradle <<'JARVIS_EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          JARVIS_EOF
+          cat > gradle.properties <<'JARVIS_EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.nonTransitiveRClass=true
+          JARVIS_EOF
+          cat > app/build.gradle <<'JARVIS_EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.adeel.jarvis'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.adeel.jarvis'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          JARVIS_EOF
+          cat > app/src/main/AndroidManifest.xml <<'JARVIS_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+              <application
+                  android:label="JARVIS"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:usesCleartextTraffic="true"
+                  android:networkSecurityConfig="@xml/network_security_config"
+                  android:theme="@style/JarvisTheme">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          JARVIS_EOF
+          cat > app/src/main/res/xml/network_security_config.xml <<'JARVIS_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <!-- JARVIS runs on your own laptop at a local address (http://192.168.x.x or Tailscale 100.x.x.x), so plain http must be allowed. -->
+          <network-security-config>
+              <base-config cleartextTrafficPermitted="true" />
+          </network-security-config>
+          JARVIS_EOF
+          cat > app/src/main/res/values/styles.xml <<'JARVIS_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="JarvisTheme" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">@color/bg</item>
+                  <item name="android:statusBarColor">@color/bg</item>
+                  <item name="android:navigationBarColor">@color/bg</item>
+                  <item name="android:colorAccent">@color/gold</item>
+              </style>
+          </resources>
+          JARVIS_EOF
+          cat > app/src/main/res/values/colors.xml <<'JARVIS_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="bg">#0B1020</color>
+              <color name="gold">#D4A640</color>
+          </resources>
+          JARVIS_EOF
+          cat > app/src/main/java/com/adeel/jarvis/MainActivity.java <<'JARVIS_EOF'
+          package com.adeel.jarvis;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.text.InputType;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.webkit.CookieManager;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          /**
+           * JARVIS for Android: a small app that opens your JARVIS dashboard (running on your laptop).
+           * First start asks for the laptop address, e.g. http://192.168.1.5:8765 or the Tailscale address http://100.x.x.x:8765.
+           */
+          public class MainActivity extends Activity {
+
+              private static final int BG = Color.parseColor("#0B1020");
+              private static final int PANEL = Color.parseColor("#121A2E");
+              private static final int GOLD = Color.parseColor("#D4A640");
+              private static final int TXT = Color.parseColor("#DFE6F3");
+              private static final int MUTED = Color.parseColor("#8090AD");
+
+              private SharedPreferences prefs;
+              private WebView web;
+              private String currentUrl;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  prefs = getSharedPreferences("jarvis", MODE_PRIVATE);
+                  String url = prefs.getString("url", null);
+                  if (url == null) {
+                      showSetup(null);
+                  } else {
+                      showWeb(url);
+                  }
+              }
+
+              private int dp(int v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+
+              private TextView text(String s, int sizeSp, int color, boolean bold) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(sizeSp);
+                  t.setTextColor(color);
+                  if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+                  t.setPadding(0, dp(6), 0, dp(6));
+                  return t;
+              }
+
+              private Button button(String s, boolean primary) {
+                  Button b = new Button(this);
+                  b.setText(s);
+                  b.setAllCaps(false);
+                  b.setTextColor(primary ? BG : TXT);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setCornerRadius(dp(10));
+                  g.setColor(primary ? GOLD : PANEL);
+                  if (!primary) g.setStroke(dp(1), Color.parseColor("#22304F"));
+                  b.setBackground(g);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+                  lp.topMargin = dp(10);
+                  b.setLayoutParams(lp);
+                  return b;
+              }
+
+              private LinearLayout page() {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setBackgroundColor(BG);
+                  box.setPadding(dp(24), dp(48), dp(24), dp(24));
+                  box.setGravity(Gravity.CENTER_HORIZONTAL);
+                  TextView logo = text("J", 34, BG, true);
+                  logo.setGravity(Gravity.CENTER);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setCornerRadius(dp(16));
+                  g.setColor(GOLD);
+                  logo.setBackground(g);
+                  logo.setLayoutParams(new LinearLayout.LayoutParams(dp(72), dp(72)));
+                  box.addView(logo);
+                  TextView title = text("JARVIS 2.0", 24, TXT, true);
+                  title.setGravity(Gravity.CENTER);
+                  box.addView(title);
+                  return box;
+              }
+
+              /** First start (or "change address"): ask for the laptop address. */
+              private void showSetup(String error) {
+                  web = null;
+                  LinearLayout box = page();
+                  box.addView(text("Laptop ka JARVIS address likhein.\nYe JARVIS → Settings → \"App & phone access\" mein likha hota hai.", 15, MUTED, false));
+                  box.addView(text("Misaal: http://192.168.1.5:8765\nGhar se bahar (Tailscale): http://100.x.x.x:8765", 14, MUTED, false));
+                  final EditText input = new EditText(this);
+                  input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+                  input.setText(prefs.getString("url", "http://"));
+                  input.setSelection(input.getText().length());
+                  input.setTextColor(TXT);
+                  input.setHintTextColor(MUTED);
+                  input.setHint("http://192.168.1.5:8765");
+                  input.setSingleLine(true);
+                  box.addView(input);
+                  if (error != null) box.addView(text(error, 14, Color.parseColor("#FF9A9E"), false));
+                  Button go = button("Connect", true);
+                  go.setOnClickListener(v -> {
+                      String u = input.getText().toString().trim();
+                      if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
+                      while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+                      if (u.length() < 12) {
+                          showSetup("Poora address likhein, jaise http://192.168.1.5:8765");
+                          return;
+                      }
+                      prefs.edit().putString("url", u).apply();
+                      showWeb(u);
+                  });
+                  box.addView(go);
+                  box.addView(text("\nLaptop ON ho, JARVIS chal raha ho, aur Settings mein password laga ho (phone access ON).", 13, MUTED, false));
+                  setContentView(box);
+              }
+
+              /** Main screen: the JARVIS dashboard. */
+              private void showWeb(final String url) {
+                  currentUrl = url;
+                  FrameLayout root = new FrameLayout(this);
+                  root.setBackgroundColor(BG);
+                  web = new WebView(this);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setLoadWithOverviewMode(true);
+                  s.setUseWideViewPort(true);
+                  s.setBuiltInZoomControls(false);
+                  s.setMediaPlaybackRequiresUserGesture(true);
+                  CookieManager cm = CookieManager.getInstance();
+                  cm.setAcceptCookie(true);
+                  cm.setAcceptThirdPartyCookies(web, true);
+                  web.setBackgroundColor(BG);
+                  web.setWebChromeClient(new WebChromeClient()); // enables alert / confirm / prompt dialogs
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                          Uri target = request.getUrl();
+                          Uri home = Uri.parse(currentUrl);
+                          if (target.getHost() != null && target.getHost().equals(home.getHost())) return false;
+                          try {
+                              startActivity(new Intent(Intent.ACTION_VIEW, target)); // news links open in the browser
+                          } catch (Exception ignored) {
+                          }
+                          return true;
+                      }
+
+                      @Override
+                      public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                          if (request.isForMainFrame()) showError(error.getDescription().toString());
+                      }
+                  });
+                  root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                  // small gear button: change the laptop address
+                  TextView gear = text("⚙", 18, TXT, false);
+                  gear.setGravity(Gravity.CENTER);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setColor(Color.parseColor("#AA121A2E"));
+                  gear.setBackground(g);
+                  FrameLayout.LayoutParams gp = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.BOTTOM | Gravity.START);
+                  gp.setMargins(dp(10), 0, 0, dp(14));
+                  gear.setOnClickListener(v -> new AlertDialog.Builder(this)
+                          .setTitle("JARVIS")
+                          .setMessage("Address: " + currentUrl)
+                          .setPositiveButton("Reload", (d, w) -> web.reload())
+                          .setNeutralButton("Change address", (d, w) -> showSetup(null))
+                          .setNegativeButton("Close", null)
+                          .show());
+                  root.addView(gear, gp);
+                  setContentView(root);
+                  web.loadUrl(url);
+              }
+
+              private void showError(String desc) {
+                  LinearLayout box = page();
+                  box.addView(text("JARVIS se connect nahi ho saka.", 18, Color.parseColor("#FF9A9E"), true));
+                  box.addView(text("(" + desc + ")", 13, MUTED, false));
+                  box.addView(text("Check karein:\n• Laptop ON hai aur JARVIS chal raha hai\n• Phone usi Wi-Fi par hai (ya Tailscale ON hai)\n• JARVIS Settings mein password laga hai aur Restart kiya hai\n• Address sahi hai: " + currentUrl, 14, TXT, false));
+                  Button retry = button("Try again", true);
+                  retry.setOnClickListener(v -> showWeb(currentUrl));
+                  box.addView(retry);
+                  Button change = button("Change address", false);
+                  change.setOnClickListener(v -> showSetup(null));
+                  box.addView(change);
+                  web = null;
+                  setContentView(box);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web != null && web.canGoBack()) {
+                      web.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  CookieManager.getInstance().flush(); // keep the JARVIS login
+              }
+          }
+          JARVIS_EOF
+          base64 -d > app/src/main/res/mipmap-mdpi/ic_launcher.png <<'JARVIS_EOF'
+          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
+          rkJggg==
+          JARVIS_EOF
+          base64 -d > app/src/main/res/mipmap-hdpi/ic_launcher.png <<'JARVIS_EOF'
+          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
+          O2i477GDhv8DEJuWlAFI8gcAAAAASUVORK5CYII=
+          JARVIS_EOF
+          base64 -d > app/src/main/res/mipmap-xhdpi/ic_launcher.png <<'JARVIS_EOF'
+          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
+          UHv4L3mXidvR+xZBAAAAAElFTkSuQmCC
+          JARVIS_EOF
+          base64 -d > app/src/main/res/mipmap-xxhdpi/ic_launcher.png <<'JARVIS_EOF'
+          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
+          EdyTh3Go1sT3v23svFOv1aHuyEojIsYu7W4K7lsXclJvaJgy4E/v27/bU0+nZEUmfIc0QTBPMwQo1cSmtdqurUYhJzeUTTN/mt14
+          Qa8rjVdK4oU36+/+WybxXsE6PM0RzEMWXWqibx55aKO+6QYNiahasvWTixGzGE8SgpA2QXB897Dzh3320EUus4xmSOXRTMGkZgTq
+          ttxZdudquu1WunIJyZloOWA7grtbaLx6UvPa30kaq7juTREiF55MDUqWOHaKv/4he/8oM3U5+fGzu8s/TRasER5R1mQJ4sAivGM1
+          XX8d7e2RZXUia1py8X52ZCXeXJigNFDZEmeHxcH/sA+OsuNn5EtN2ZQcwpsSBifTfMHGwyMA1GzprWwKFxZw5WKy9FrSlYH++aSx
+          NB5nvLWezy7w0QoMXuLHTvNzV0S5JnQNU7q8sSaGwXYI1gi47uoU43J3u1wa5kAomu48v0UrMm1DRkJ3WzFnAoncTG5oUsJAe/EU
+          CDsPmx5vIR8ATF0uynhBv1GonhVkTXf2MrYlqQ27H1sr2DitiOZRoK17kVwUi78JnSIRLGYkgsWMRLCYkQgWMxLBYkYiWMxIBIsZ
+          iWAxIxEsZiSCxYxEsJiRCBYzEsFixv8ABw7J7tObKRAAAAAASUVORK5CYII=
+          JARVIS_EOF
+          base64 -d > app/src/main/res/mipmap-xxxhdpi/ic_launcher.png <<'JARVIS_EOF'
+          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
+          JARVIS_EOF
+          find . -path ./.git -prune -o -type f -print
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Build the APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
